@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>تطبيق العادات</title>
+    
+    <link rel="manifest" href="manifest.json">
+    
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="default">
+    <meta name="theme-color" content="#2196F3">
+    <link rel="apple-touch-icon" href="https://cdn-icons-png.flaticon.com/512/1067/1067357.png">
+
+    <style>
+        :root { --bg: #f4f7f6; --card: #ffffff; --primary: #4caf50; --secondary: #f44336; --accent: #2196F3; }
+        body { font-family: 'Segoe UI', Tahoma, sans-serif; background: var(--bg); margin: 0; padding: 20px; display: flex; flex-direction: column; align-items: center; padding-top: 40px; }
+        
+        .grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 10px; width: 100%; max-width: 360px; background: var(--card); padding: 20px; border-radius: 15px; box-shadow: 0 4px 15px rgba(0,0,0,0.1); }
+        .day { aspect-ratio: 1; background: #eee; border-radius: 10px; display: flex; align-items: center; justify-content: center; font-size: 16px; cursor: pointer; transition: 0.2s; font-weight: bold; position: relative; color: #666; }
+        .day.checked { background: var(--primary); color: white; }
+        .day.crossed { background: var(--secondary); color: white; }
+        
+        .controls { margin-top: 20px; width: 100%; max-width: 360px; background: var(--card); padding: 20px; border-radius: 15px; box-sizing: border-box; box-shadow: 0 4px 15px rgba(0,0,0,0.1); }
+        label { display: block; margin-top: 10px; font-weight: bold; font-size: 14px; color: #555; }
+        input, textarea, button { width: 100%; padding: 12px; margin: 8px 0; border-radius: 10px; border: 1px solid #ddd; box-sizing: border-box; font-family: inherit; font-size: 16px; }
+        button { background: var(--accent); color: white; font-weight: bold; cursor: pointer; border: none; margin-top: 15px; }
+        button:active { transform: scale(0.98); }
+
+        .history-list { margin-top: 20px; width: 100%; max-width: 360px; background: var(--card); border-radius: 15px; padding: 20px; box-sizing: border-box; box-shadow: 0 4px 15px rgba(0,0,0,0.1); margin-bottom: 50px;}
+        .history-item { border-bottom: 1px solid #eee; padding: 12px 0; display: flex; justify-content: space-between; align-items: center; font-size: 14px; }
+        .status-tag { padding: 4px 10px; border-radius: 6px; color: white; font-weight: bold; font-size: 12px; }
+    </style>
+</head>
+<body>
+
+    <h2>متتبع العادات</h2>
+    
+    <div class="grid" id="habitGrid"></div>
+
+    <div class="controls">
+        <label>عدد مربعات العادة:</label>
+        <input type="number" id="daysCount" min="1" max="100">
+        
+        <label>رسالة الإشعار:</label>
+        <textarea id="notifText" rows="2" placeholder="مثلاً: هل أنجزت مهمتك؟"></textarea>
+        
+        <label>وقت التذكير:</label>
+        <input type="time" id="notifTime">
+        
+        <button onclick="saveSettings()">حفظ الإعدادات</button>
+    </div>
+
+    <div class="history-list">
+        <h3 style="text-align:center; margin-top:0;">سجل الإنجازات بالتاريخ</h3>
+        <div id="listContainer"></div>
+    </div>
+
+    <script>
+        // تفعيل الـ Service Worker لتمكين التثبيت
+        if ('serviceWorker' in navigator) {
+            navigator.serviceWorker.register('sw.js').catch(err => console.log("SW error", err));
+        }
+
+        const grid = document.getElementById('habitGrid');
+        const listContainer = document.getElementById('listContainer');
+        const daysInput = document.getElementById('daysCount');
+        const timeInput = document.getElementById('notifTime');
+        const textInput = document.getElementById('notifText');
+
+        let habitRecord = JSON.parse(localStorage.getItem('habit_record_final')) || {};
+        daysInput.value = localStorage.getItem('conf_days') || 30;
+        timeInput.value = localStorage.getItem('conf_time') || "21:00";
+        textInput.value = localStorage.getItem('conf_text') || "سجل إنجازك الآن!";
+
+        function render() {
+            grid.innerHTML = '';
+            listContainer.innerHTML = '';
+            const total = parseInt(daysInput.value) || 30;
+
+            for (let i = 1; i <= total; i++) {
+                const dayEl = document.createElement('div');
+                dayEl.className = 'day';
+                dayEl.innerText = i;
+
+                if (habitRecord[i]) {
+                    dayEl.classList.add(habitRecord[i].status === 'check' ? 'checked' : 'crossed');
+                    const item = document.createElement('div');
+                    item.className = 'history-item';
+                    const color = habitRecord[i].status === 'check' ? '#4caf50' : '#f44336';
+                    const text = habitRecord[i].status === 'check' ? 'تم ✅' : 'فشل ❌';
+                    item.innerHTML = `<span>مربع ${i} - ${habitRecord[i].date}</span> 
+                                     <span class="status-tag" style="background:${color}">${text}</span>`;
+                    listContainer.prepend(item);
+                }
+
+                let timer;
+                dayEl.onclick = () => {
+                    if (timer) clearTimeout(timer);
+                    timer = setTimeout(() => updateStatus(i, 'check'), 250);
+                };
+                dayEl.ondblclick = (e) => {
+                    e.preventDefault();
+                    clearTimeout(timer);
+                    updateStatus(i, 'cross');
+                };
+                grid.appendChild(dayEl);
+            }
+        }
+
+        function updateStatus(id, status) {
+            const today = new Date().toLocaleDateString('en-GB');
+            if (habitRecord[id] && habitRecord[id].status === status) {
+                delete habitRecord[id];
+            } else {
+                habitRecord[id] = { status: status, date: today };
+            }
+            localStorage.setItem('habit_record_final', JSON.stringify(habitRecord));
+            render();
+        }
+
+        function saveSettings() {
+            localStorage.setItem('conf_days', daysInput.value);
+            localStorage.setItem('conf_time', timeInput.value);
+            localStorage.setItem('conf_text', textInput.value);
+            alert("تم حفظ الإعدادات بنجاح!");
+            render();
+            if ("Notification" in window) {
+                Notification.requestPermission();
+            }
+        }
+
+        setInterval(() => {
+            const now = new Date();
+            const cur = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+            const target = localStorage.getItem('conf_time');
+            if (cur === target && now.getSeconds() === 0) {
+                new Notification(now.toLocaleDateString('en-GB'), {
+                    body: localStorage.getItem('conf_text'),
+                    icon: "https://cdn-icons-png.flaticon.com/512/1067/1067357.png"
+                });
+            }
+        }, 1000);
+
+        render();
+    </script>
+</body>
+</html>
